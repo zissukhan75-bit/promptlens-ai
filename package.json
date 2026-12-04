@@ -1,0 +1,14 @@
+{
+  "name": "promptlens-ai-video-prompt-app",
+  "version": "1.0.0",
+  "description": "Installable Android PWA to reverse-engineer exact prompts from any AI video using Google Gemini API with platform presets (Veo 3, Sora, Kling, Runway, General).",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

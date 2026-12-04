@@ -1,0 +1,437 @@
+import { buildReverseEngineeringInstruction } from './presets.js';
+import { extractVideoKeyframes } from './metadata.js';
+
+const API_BASE = 'https://generativelanguage.googleapis.com';
+const INLINE_MAX_BYTES = 14.5 * 1024 * 1024; // ~14.5 MB raw => <20 MB base64 inline limit
+
+export const DEFAULT_MODELS = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast + Best Free Tier)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Maximum Detail)' },
+  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Lightweight)' },
+];
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Could not read the selected video file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function normalizeMimeType(file) {
+  const raw = (file.type || '').toLowerCase();
+  const supported = [
+    'video/mp4',
+    'video/webm',
+    'video/quicktime',
+    'video/mov',
+    'video/mpeg',
+    'video/mpg',
+    'video/avi',
+    'video/wmv',
+    'video/3gpp',
+    'video/x-flv',
+  ];
+  if (supported.includes(raw)) return raw === 'video/mov' ? 'video/quicktime' : raw;
+  const name = (file.name || '').toLowerCase();
+  if (name.endsWith('.webm')) return 'video/webm';
+  if (name.endsWith('.mov')) return 'video/quicktime';
+  if (name.endsWith('.avi')) return 'video/avi';
+  if (name.endsWith('.3gp')) return 'video/3gpp';
+  return 'video/mp4';
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function parseGeminiError(status, bodyText) {
+  try {
+    const parsed = JSON.parse(bodyText);
+    const msg = parsed?.error?.message || bodyText;
+    if (status === 400 && /API key not valid/i.test(msg)) {
+      return 'Invalid Gemini API Key. Please check your key in Settings.';
+    }
+    if (status === 429) {
+      return 'Gemini API rate limit / quota reached. Wait 30–60 seconds or switch to Gemini 2.5 Flash.';
+    }
+    if (status === 404) {
+      return `Selected model is unavailable (${msg}). Try refreshing models in Settings.`;
+    }
+    return `Gemini API Error (${status}): ${msg}`;
+  } catch {
+    return `Gemini API Error (${status}): ${bodyText.slice(0, 220)}`;
+  }
+}
+
+/**
+ * Upload larger video via Gemini Files API (resumable upload) and wait until ACTIVE
+ */
+async function uploadViaFilesApi(file, apiKey, onStatus) {
+  const mimeType = normalizeMimeType(file);
+
+  onStatus('Starting full-video upload to Gemini Files API...', 18);
+  const startRes = await fetch(
+    `${API_BASE}/upload/v1beta/files?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: {
+        'X-Goog-Upload-Protocol': 'resumable',
+        'X-Goog-Upload-Command': 'start',
+        'X-Goog-Upload-Header-Content-Length': String(file.size),
+        'X-Goog-Upload-Header-Content-Type': mimeType,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        file: { display_name: file.name || 'ai-video.mp4' },
+      }),
+    }
+  );
+
+  if (!startRes.ok) {
+    const txt = await startRes.text();
+    throw new Error(parseGeminiError(startRes.status, txt));
+  }
+
+  const uploadUrl = startRes.headers.get('x-goog-upload-url');
+  if (!uploadUrl) {
+    throw new Error('FILES_API_CORS_BLOCKED');
+  }
+
+  onStatus('Uploading video bytes to Gemini...', 42);
+  const uploadRes = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Length': String(file.size),
+      'X-Goog-Upload-Offset': '0',
+      'X-Goog-Upload-Command': 'upload, finalize',
+    },
+    body: file,
+  });
+
+  if (!uploadRes.ok) {
+    const txt = await uploadRes.text();
+    throw new Error(parseGeminiError(uploadRes.status, txt));
+  }
+
+  const uploadData = await uploadRes.json();
+  let fileObj = uploadData.file || uploadData;
+  if (!fileObj?.uri || !fileObj?.name) {
+    throw new Error('Unexpected response from Gemini Files API.');
+  }
+
+  // Wait for Gemini to process the video into ACTIVE state
+  let attempts = 0;
+  while (fileObj.state === 'PROCESSING' && attempts < 45) {
+    onStatus(`Gemini is processing video frames & audio... (${attempts + 1}s)`, 58);
+    await sleep(2000);
+    const pollRes = await fetch(
+      `${API_BASE}/v1beta/${fileObj.name}?key=${encodeURIComponent(apiKey)}`
+    );
+    if (pollRes.ok) {
+      fileObj = await pollRes.json();
+    }
+    attempts++;
+  }
+
+  if (fileObj.state === 'FAILED') {
+    throw new Error('Gemini could not process this video file format.');
+  }
+
+  return { fileUri: fileObj.uri, fileName: fileObj.name, mimeType };
+}
+
+async function deleteUploadedFile(fileName, apiKey) {
+  if (!fileName) return;
+  try {
+    await fetch(`${API_BASE}/v1beta/${fileName}?key=${encodeURIComponent(apiKey)}`, {
+      method: 'DELETE',
+    });
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+function parseStructuredResult(rawText, primaryPreset) {
+  let clean = (rawText || '').trim();
+  // Strip accidental markdown fences
+  clean = clean.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+
+  let parsed;
+  try {
+    parsed = JSON.parse(clean);
+  } catch {
+    // Try extracting the outermost JSON object
+    const first = clean.indexOf('{');
+    const last = clean.lastIndexOf('}');
+    if (first >= 0 && last > first) {
+      parsed = JSON.parse(clean.slice(first, last + 1));
+    } else {
+      throw new Error('Model did not return valid JSON. Please try again.');
+    }
+  }
+
+  const pp = parsed.platform_prompts || {};
+  const master = parsed.master_prompt || pp[primaryPreset] || pp.general || '';
+
+  return {
+    title: parsed.title || 'Reverse-Engineered Video Prompt',
+    confidence_score: Number(parsed.confidence_score) || 88,
+    detected_style: parsed.detected_style || 'Cinematic AI Video',
+    aspect_ratio: parsed.aspect_ratio || 'Unknown',
+    pacing: parsed.pacing || 'Balanced',
+    master_prompt: master,
+    platform_prompts: {
+      veo3: pp.veo3 || master,
+      sora: pp.sora || master,
+      kling: pp.kling || master,
+      runway: pp.runway || master,
+      general: pp.general || master,
+    },
+    negative_prompt:
+      parsed.negative_prompt ||
+      'blurry, distorted anatomy, flickering textures, unnatural morphing, watermark, low resolution',
+    breakdown: {
+      subject: parsed.breakdown?.subject || '—',
+      action_motion: parsed.breakdown?.action_motion || '—',
+      camera: parsed.breakdown?.camera || '—',
+      lighting_color: parsed.breakdown?.lighting_color || '—',
+      environment: parsed.breakdown?.environment || '—',
+      audio_sfx: parsed.breakdown?.audio_sfx || '—',
+    },
+    scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
+    recreation_tips: Array.isArray(parsed.recreation_tips) ? parsed.recreation_tips : [],
+  };
+}
+
+/**
+ * Analyze a local Video File with Google Gemini API
+ */
+export async function analyzeVideoFile({
+  file,
+  apiKey,
+  model = 'gemini-2.5-flash',
+  preset = 'veo3',
+  uploadMode = 'auto',
+  outputLanguage = 'english',
+  videoMeta = null,
+  onStatus = () => {},
+}) {
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('Please add your free Google Gemini API key in Settings first.');
+  }
+
+  const instruction = buildReverseEngineeringInstruction(preset, { outputLanguage });
+  const contextHint = videoMeta
+    ? `\nTechnical video metadata: resolution=${videoMeta.width}x${videoMeta.height}, aspect_ratio=${videoMeta.aspectRatio}, duration=${Math.round(videoMeta.duration || 0)}s.`
+    : '';
+
+  let parts = [];
+  let analysisMethod = 'Full Native Video + Audio';
+  let uploadedFileName = null;
+
+  try {
+    if (uploadMode === 'fast') {
+      analysisMethod = 'Fast Multi-Frame HD Mode (12 frames)';
+      onStatus('Extracting HD keyframes locally (Data-Saver Mode)...', 20);
+      const { frames } = await extractVideoKeyframes(file, 12, (pct) => {
+        onStatus(`Extracting keyframes... ${pct}%`, 15 + Math.round(pct * 0.4));
+      });
+      parts = [
+        {
+          text: `${instruction}${contextHint}\n\nBelow are ${frames.length} sequential keyframes extracted evenly from start to end of the video. Analyze motion trajectory, camera movement, subject continuity, lighting, and visual style across these chronological frames:`,
+        },
+      ];
+      for (const f of frames) {
+        parts.push({ text: `[Frame at ${f.timestamp}]` });
+        parts.push({ inline_data: { mime_type: f.mimeType, data: f.base64 } });
+      }
+    } else if (file.size <= INLINE_MAX_BYTES) {
+      analysisMethod = 'Full Native Video + Audio (Direct)';
+      onStatus('Preparing full video + audio for Gemini...', 25);
+      const base64 = await fileToBase64(file);
+      const mimeType = normalizeMimeType(file);
+      parts = [
+        { inline_data: { mime_type: mimeType, data: base64 } },
+        { text: `${instruction}${contextHint}` },
+      ];
+    } else {
+      // Larger than 14.5 MB -> Try Files API first, gracefully fall back to 14 HD frames if blocked
+      try {
+        const uploaded = await uploadViaFilesApi(file, apiKey.trim(), onStatus);
+        uploadedFileName = uploaded.fileName;
+        analysisMethod = 'Full Native Video + Audio (Gemini Files API)';
+        parts = [
+          { file_data: { mime_type: uploaded.mimeType, file_uri: uploaded.fileUri } },
+          { text: `${instruction}${contextHint}` },
+        ];
+      } catch (err) {
+        console.warn('Files API fallback triggered:', err.message);
+        if (/API key|quota|rate limit/i.test(err.message)) {
+          throw err;
+        }
+        analysisMethod = '14-Frame HD Storyboard Mode (Large Video)';
+        onStatus('Large video detected — extracting 14 HD keyframes locally...', 28);
+        const { frames } = await extractVideoKeyframes(file, 14, (pct) => {
+          onStatus(`Sampling HD frames... ${pct}%`, 25 + Math.round(pct * 0.35));
+        });
+        parts = [
+          {
+            text: `${instruction}${contextHint}\n\nBelow are ${frames.length} chronological keyframes extracted across the entire video. Reconstruct the exact continuous motion, camera work, lighting, and style:`,
+          },
+        ];
+        for (const f of frames) {
+          parts.push({ text: `[Frame at ${f.timestamp}]` });
+          parts.push({ inline_data: { mime_type: f.mimeType, data: f.base64 } });
+        }
+      }
+    }
+
+    onStatus(`Reverse-engineering exact prompt with ${model}...`, 74);
+
+    const res = await fetch(
+      `${API_BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.35,
+            responseMimeType: 'application/json',
+          },
+        }),
+      }
+    );
+
+    const bodyText = await res.text();
+    if (!res.ok) {
+      throw new Error(parseGeminiError(res.status, bodyText));
+    }
+
+    onStatus('Formatting prompts for Veo 3, Sora, Kling & Runway...', 94);
+    const data = JSON.parse(bodyText);
+    const candidate = data?.candidates?.[0];
+    const textOut = candidate?.content?.parts?.map((p) => p.text || '').join('') || '';
+    if (!textOut) {
+      const reason = candidate?.finishReason || 'Empty response';
+      throw new Error(`Gemini returned no prompt text (${reason}).`);
+    }
+
+    const structured = parseStructuredResult(textOut, preset);
+    return {
+      ...structured,
+      analysisMethod,
+      modelUsed: model,
+    };
+  } finally {
+    if (uploadedFileName) {
+      deleteUploadedFile(uploadedFileName, apiKey.trim());
+    }
+  }
+}
+
+/**
+ * Analyze a public YouTube URL directly via Gemini native YouTube understanding
+ */
+export async function analyzeYouTubeUrl({
+  url,
+  apiKey,
+  model = 'gemini-2.5-flash',
+  preset = 'veo3',
+  outputLanguage = 'english',
+  onStatus = () => {},
+}) {
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('Please add your free Google Gemini API key in Settings first.');
+  }
+
+  const cleanUrl = (url || '').trim();
+  if (!/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(cleanUrl)) {
+    throw new Error('Please paste a valid YouTube or YouTube Shorts link.');
+  }
+
+  const instruction = buildReverseEngineeringInstruction(preset, { outputLanguage });
+  onStatus(`Sending YouTube video to ${model}...`, 45);
+
+  const res = await fetch(
+    `${API_BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { file_data: { file_uri: cleanUrl } },
+              { text: instruction },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.35,
+          responseMimeType: 'application/json',
+        },
+      }),
+    }
+  );
+
+  const bodyText = await res.text();
+  if (!res.ok) {
+    throw new Error(parseGeminiError(res.status, bodyText));
+  }
+
+  onStatus('Structuring platform prompts...', 92);
+  const data = JSON.parse(bodyText);
+  const textOut =
+    data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+  if (!textOut) {
+    throw new Error('Gemini returned an empty response for this YouTube video.');
+  }
+
+  const structured = parseStructuredResult(textOut, preset);
+  return {
+    ...structured,
+    analysisMethod: 'Direct YouTube Native Analysis',
+    modelUsed: model,
+  };
+}
+
+/**
+ * Fetch live list of available Gemini models supporting generateContent for the user's API key
+ */
+export async function fetchAvailableModels(apiKey) {
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('Enter your Gemini API key first.');
+  }
+  const res = await fetch(
+    `${API_BASE}/v1beta/models?key=${encodeURIComponent(apiKey.trim())}`
+  );
+  const body = await res.text();
+  if (!res.ok) {
+    throw new Error(parseGeminiError(res.status, body));
+  }
+  const data = JSON.parse(body);
+  const models = (data.models || [])
+    .filter(
+      (m) =>
+        m.supportedGenerationMethods?.includes('generateContent') &&
+        /gemini-(2|3)/i.test(m.name) &&
+        !/embedding|aqa|tts|image-generation|live/i.test(m.name)
+    )
+    .map((m) => {
+      const id = m.name.replace(/^models\//, '');
+      return {
+        id,
+        label: m.displayName ? `${m.displayName} (${id})` : id,
+      };
+    });
+
+  return models.length ? models : DEFAULT_MODELS;
+}

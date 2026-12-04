@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b0e17" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PromptLens" />
+  <meta name="description" content="Upload any AI video and reverse-engineer exact prompts for Veo 3, Sora, Kling, Runway, and more." />
+  <title>PromptLens AI — Video Prompt Extractor</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Android-style App Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icons/icon.svg" alt="PromptLens Logo" class="brand-icon" />
+        <div>
+          <h1 class="brand-title">PromptLens <span class="accent-text">AI</span></h1>
+          <p class="brand-sub">Exact AI Video Prompt Extractor</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="installBtn" class="pill-btn pill-install hidden" type="button">
+          <span>Install App</span>
+        </button>
+        <button id="apiStatusBtn" class="pill-btn pill-status" type="button" title="Gemini API Key Status">
+          <span class="status-dot" id="apiStatusDot"></span>
+          <span id="apiStatusText">Setup Key</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main class="main-content">
+      <!-- ==================== EXTRACT TAB ==================== -->
+      <section id="tab-extract" class="tab-view active">
+        <!-- Quick Onboarding Banner when API key is missing -->
+        <div id="apiAlertBanner" class="alert-banner hidden">
+          <div class="alert-banner-text">
+            <strong>Free Gemini API Key needed</strong>
+            <span>Apna free Google AI Studio key add karo aur kisi bhi AI video ka exact prompt nikalo.</span>
+          </div>
+          <button id="openSettingsFromBanner" class="btn btn-sm btn-primary" type="button">Add Key</button>
+        </div>
+
+        <!-- Source Mode Switcher -->
+        <div class="segmented-control" role="tablist">
+          <button class="seg-btn active" data-source="file" type="button">
+            <span>Upload Video</span>
+          </button>
+          <button class="seg-btn" data-source="youtube" type="button">
+            <span>YouTube / Shorts Link</span>
+          </button>
+        </div>
+
+        <!-- File Upload Mode -->
+        <div id="sourceFilePanel" class="card upload-card">
+          <input id="videoInput" type="file" accept="video/*,.mp4,.mov,.webm,.mkv,.avi,.3gp" class="sr-only" />
+
+          <div id="dropZone" class="drop-zone" role="button" tabindex="0">
+            <div class="upload-icon-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14" />
+                <rect x="3" y="6" width="12" height="12" rx="2.5" />
+              </svg>
+            </div>
+            <h2 class="drop-title">Tap to Select AI Video</h2>
+            <p class="drop-sub">MP4, MOV, WebM • Gallery ya Files se koi bhi AI video chuno</p>
+            <span class="drop-chip">Native Video + Audio Analysis</span>
+          </div>
+
+          <!-- Selected Video Preview -->
+          <div id="videoPreviewWrap" class="video-preview-wrap hidden">
+            <div class="video-frame">
+              <video id="videoPlayer" controls playsinline preload="metadata"></video>
+            </div>
+            <div class="video-meta-bar">
+              <div class="video-file-info">
+                <span id="videoFileName" class="file-name">video.mp4</span>
+                <div id="videoMetaChips" class="meta-chips"></div>
+              </div>
+              <button id="changeVideoBtn" class="btn btn-ghost btn-sm" type="button">Change</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- YouTube URL Mode -->
+        <div id="sourceYoutubePanel" class="card youtube-card hidden">
+          <label for="youtubeUrlInput" class="field-label">YouTube Video or Shorts URL</label>
+          <div class="input-row">
+            <input
+              id="youtubeUrlInput"
+              type="url"
+              class="text-input"
+              placeholder="https://youtube.com/shorts/..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="clearYtBtn" class="btn btn-ghost btn-sm" type="button">Clear</button>
+          </div>
+          <p class="field-hint">Public YouTube AI videos & Shorts ko Gemini directly analyze kar sakta hai bina download kiye.</p>
+        </div>
+
+        <!-- Hidden Embedded Metadata Discovery Banner (if found in video file) -->
+        <div id="embeddedPromptCard" class="card embedded-card hidden">
+          <div class="card-header-row">
+            <div>
+              <span class="badge badge-emerald">Embedded Original Prompt Found</span>
+              <p class="tiny-muted" id="embeddedSourceNote">Detected inside video file metadata</p>
+            </div>
+            <button id="copyEmbeddedBtn" class="btn btn-sm btn-emerald" type="button">Copy</button>
+          </div>
+          <pre id="embeddedPromptText" class="prompt-pre"></pre>
+        </div>
+
+        <!-- Target Platform Preset Selector -->
+        <div class="card preset-card">
+          <div class="section-head">
+            <span class="section-label">Target AI Platform Preset</span>
+            <span id="presetBadgeLabel" class="tiny-badge">Audio + Cinema</span>
+          </div>
+          <div id="presetPills" class="preset-pills"></div>
+          <p id="presetDescription" class="preset-desc"></p>
+        </div>
+
+        <!-- Extract Action Button -->
+        <button id="extractBtn" class="btn btn-primary btn-extract" type="button">
+          <span class="btn-sparkle">✦</span>
+          <span id="extractBtnLabel">Extract Exact Prompt</span>
+        </button>
+
+        <!-- Live Progress Indicator -->
+        <div id="progressCard" class="card progress-card hidden">
+          <div class="progress-top">
+            <div class="spinner"></div>
+            <div>
+              <div id="progressText" class="progress-title">Analyzing video...</div>
+              <div class="progress-sub">Inspecting camera motion, lighting, subject & audio</div>
+            </div>
+            <span id="progressPct" class="progress-pct">15%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill" style="width: 15%"></div>
+          </div>
+        </div>
+
+        <!-- Error Card -->
+        <div id="errorCard" class="card error-card hidden">
+          <div class="error-title">Extraction Failed</div>
+          <p id="errorMessage" class="error-msg"></p>
+        </div>
+
+        <!-- ==================== RESULTS PANEL ==================== -->
+        <div id="resultSection" class="result-section hidden">
+          <!-- Summary Header -->
+          <div class="card result-header-card">
+            <div class="result-title-row">
+              <h2 id="resTitle" class="result-title">Video Prompt</h2>
+              <span id="resConfidence" class="confidence-pill">92% Match</span>
+            </div>
+            <div id="resTags" class="meta-chips"></div>
+          </div>
+
+          <!-- Exact Prompt Card with Instant Platform Switcher -->
+          <div class="card prompt-output-card">
+            <div class="section-head">
+              <span class="section-label">Exact Reverse-Engineered Prompt</span>
+              <span id="promptCharCount" class="tiny-muted">0 chars</span>
+            </div>
+
+            <div id="resultPlatformTabs" class="result-platform-tabs"></div>
+
+            <div class="prompt-box-wrap">
+              <textarea id="resPromptTextarea" class="prompt-textarea" rows="7" spellcheck="false"></textarea>
+            </div>
+
+            <div class="action-bar">
+              <button id="copyMasterBtn" class="btn btn-primary flex-1" type="button">Copy Prompt</button>
+              <button id="sharePromptBtn" class="btn btn-secondary" type="button">Share</button>
+            </div>
+          </div>
+
+          <!-- Negative Prompt Card -->
+          <div class="card negative-card">
+            <div class="card-header-row">
+              <span class="section-label">Negative Prompt (Exclude Artifacts)</span>
+              <button id="copyNegativeBtn" class="btn btn-ghost btn-sm" type="button">Copy</button>
+            </div>
+            <p id="resNegativePrompt" class="negative-text"></p>
+          </div>
+
+          <!-- Detailed Breakdown / Scenes / Tips Tabs -->
+          <div class="card details-card">
+            <div class="sub-tabs" role="tablist">
+              <button class="sub-tab active" data-detail="breakdown" type="button">Breakdown</button>
+              <button class="sub-tab" data-detail="scenes" type="button">Timeline</button>
+              <button class="sub-tab" data-detail="tips" type="button">Pro Tips</button>
+            </div>
+
+            <div id="detail-breakdown" class="detail-pane active">
+              <div id="breakdownGrid" class="breakdown-grid"></div>
+            </div>
+
+            <div id="detail-scenes" class="detail-pane">
+              <div id="scenesList" class="scenes-list"></div>
+            </div>
+
+            <div id="detail-tips" class="detail-pane">
+              <ul id="tipsList" class="tips-list"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== HISTORY TAB ==================== -->
+      <section id="tab-history" class="tab-view">
+        <div class="history-header">
+          <input id="historySearch" type="search" class="text-input" placeholder="Search saved prompts..." />
+          <button id="clearHistoryBtn" class="btn btn-danger-ghost btn-sm" type="button">Clear All</button>
+        </div>
+
+        <div id="historyEmpty" class="empty-state">
+          <div class="empty-icon">🎞️</div>
+          <h3>No Saved Prompts Yet</h3>
+          <p>Jab bhi aap koi AI video analyze karoge, uska prompt aur thumbnail yahan automatically save ho jayega.</p>
+        </div>
+
+        <div id="historyList" class="history-list"></div>
+      </section>
+
+      <!-- ==================== SETTINGS TAB ==================== -->
+      <section id="tab-settings" class="tab-view">
+        <div class="card settings-card">
+          <h2 class="card-title">Google Gemini API Setup</h2>
+          <p class="field-hint" style="margin-bottom: 12px;">
+            Your API key stays 100% private inside your phone's local storage and talks directly to Google Gemini.
+          </p>
+
+          <label for="apiKeyInput" class="field-label">Gemini API Key</label>
+          <div class="input-row">
+            <input
+              id="apiKeyInput"
+              type="password"
+              class="text-input"
+              placeholder="AIzaSy..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="toggleKeyVisBtn" class="btn btn-ghost btn-sm" type="button">Show</button>
+          </div>
+
+          <div class="settings-btn-row">
+            <button id="saveKeyBtn" class="btn btn-primary flex-1" type="button">Save Key</button>
+            <button id="refreshModelsBtn" class="btn btn-secondary" type="button">Test & Fetch Models</button>
+          </div>
+
+          <div class="guide-box">
+            <strong>Free Gemini API Key kaise lein (30 sec):</strong>
+            <ol>
+              <li>Browser me <code>aistudio.google.com/apikey</code> kholo</li>
+              <li>Google account se sign in karke <strong>"Create API key"</strong> tap karo</li>
+              <li>Key copy karke upar paste karo & <strong>Save Key</strong> daba do!</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="card settings-card">
+          <h2 class="card-title">Analysis Preferences</h2>
+
+          <div class="setting-field">
+            <label for="modelSelect" class="field-label">Gemini Video Model</label>
+            <select id="modelSelect" class="select-input"></select>
+          </div>
+
+          <div class="setting-field">
+            <label for="uploadModeSelect" class="field-label">Video Processing Mode</label>
+            <select id="uploadModeSelect" class="select-input">
+              <option value="auto">Auto — Full Native Video + Audio (Best Accuracy)</option>
+              <option value="fast">Fast Data-Saver — 12 HD Keyframes (Low Mobile Data)</option>
+            </select>
+          </div>
+
+          <div class="setting-field">
+            <label for="outputLangSelect" class="field-label">Breakdown & Tips Language</label>
+            <select id="outputLangSelect" class="select-input">
+              <option value="english">English (All Prompts + Notes)</option>
+              <option value="hinglish_notes">Hinglish Notes (English Prompt + Hinglish Breakdown/Tips)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="card settings-card">
+          <h2 class="card-title">Install as Android App (PWA)</h2>
+          <p class="field-hint">
+            Is app ko apne Android phone ke Home Screen par bilkul asli app ki tarah install kar sakte ho:
+          </p>
+          <ol class="install-steps">
+            <li>Google Chrome (Android) me app open karo</li>
+            <li>Top-right menu <strong>(⋮)</strong> tap karo → <strong>"Install app"</strong> ya <strong>"Add to Home screen"</strong></li>
+            <li>Install hone ke baad aap Gallery / Files se direct video <strong>Share → PromptLens</strong> bhi kar sakte ho!</li>
+          </ol>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Android Navigation Bar -->
+    <nav class="bottom-nav" aria-label="Primary Navigation">
+      <button class="nav-item active" data-tab="extract" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+          <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" />
+        </svg>
+        <span>Extract</span>
+      </button>
+      <button class="nav-item" data-tab="history" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <polyline points="12 7 12 12 15.5 14" />
+        </svg>
+        <span>History</span>
+        <span id="historyCountBadge" class="nav-badge hidden">0</span>
+      </button>
+      <button class="nav-item" data-tab="settings" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+        <span>Settings</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Custom In-App Confirmation Modal (No browser confirm/alert) -->
+  <div id="confirmModal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 id="confirmTitle" class="modal-title">Confirm</h3>
+      <p id="confirmDesc" class="modal-desc"></p>
+      <div class="modal-actions">
+        <button id="confirmCancelBtn" class="btn btn-ghost" type="button">Cancel</button>
+        <button id="confirmOkBtn" class="btn btn-danger" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
