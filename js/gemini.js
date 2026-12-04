@@ -10,7 +10,27 @@ export const DEFAULT_MODELS = [
   { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Lightweight)' },
 ];
 
-function fileToBase64(file) {
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000; // 32 KB chunks avoid call-stack limits
+  const parts = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(parts.join(''));
+}
+
+async function fileToBase64(file) {
+  // Primary: direct ArrayBuffer -> chunked base64 (avoids Android Chrome FileReader bugs)
+  if (typeof file.arrayBuffer === 'function') {
+    try {
+      const buf = await file.arrayBuffer();
+      return arrayBufferToBase64(buf);
+    } catch (err) {
+      console.warn('arrayBuffer read failed, trying FileReader fallback:', err);
+    }
+  }
+  // Fallback: FileReader
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -18,7 +38,10 @@ function fileToBase64(file) {
       const comma = result.indexOf(',');
       resolve(comma >= 0 ? result.slice(comma + 1) : result);
     };
-    reader.onerror = () => reject(new Error('Could not read the selected video file.'));
+    reader.onerror = () => {
+      const reason = reader.error?.message || reader.error?.name || 'permission expired';
+      reject(new Error(`Could not read video file (${reason}). Tap Change and re-select the video.`));
+    };
     reader.readAsDataURL(file);
   });
 }

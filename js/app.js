@@ -242,8 +242,32 @@ function renderPresetPills() {
 }
 
 // ==================== Video File Handling ====================
-async function handleVideoSelected(file) {
-  if (!file) return;
+const MEMORY_CLONE_LIMIT = 28 * 1024 * 1024; // Clone <=28MB videos into RAM so Android Chrome never revokes content:// permission
+
+async function handleVideoSelected(rawFile) {
+  if (!rawFile) return;
+
+  els.errorCard.classList.add('hidden');
+  els.embeddedPromptCard.classList.add('hidden');
+  els.dropZone.classList.add('hidden');
+  els.videoPreviewWrap.classList.remove('hidden');
+  els.videoFileName.textContent = rawFile.name || 'selected-video.mp4';
+  els.videoMetaChips.innerHTML = `<span class="chip">${formatBytes(rawFile.size)}</span><span class="chip">Loading...</span>`;
+
+  // Immediately buffer into memory while Android's content:// URI grant is active
+  let file = rawFile;
+  if (rawFile.size <= MEMORY_CLONE_LIMIT && typeof rawFile.arrayBuffer === 'function') {
+    try {
+      const buf = await rawFile.arrayBuffer();
+      file = new File([buf], rawFile.name || 'video.mp4', {
+        type: rawFile.type || 'video/mp4',
+        lastModified: rawFile.lastModified || Date.now(),
+      });
+    } catch (err) {
+      console.warn('In-memory video buffer skipped:', err);
+    }
+  }
+
   if (state.selectedFileUrl) {
     URL.revokeObjectURL(state.selectedFileUrl);
   }
@@ -252,13 +276,7 @@ async function handleVideoSelected(file) {
   state.videoInfo = null;
   state.embeddedMeta = null;
 
-  els.errorCard.classList.add('hidden');
-  els.embeddedPromptCard.classList.add('hidden');
-  els.dropZone.classList.add('hidden');
-  els.videoPreviewWrap.classList.remove('hidden');
-
   els.videoPlayer.src = state.selectedFileUrl;
-  els.videoFileName.textContent = file.name || 'selected-video.mp4';
   els.videoMetaChips.innerHTML = `<span class="chip">${formatBytes(file.size)}</span><span class="chip">Scanning...</span>`;
 
   // Run video inspection & hidden metadata scan in parallel
@@ -655,19 +673,22 @@ function bindEvents() {
     btn.addEventListener('click', () => setSourceMode(btn.dataset.source));
   });
 
-  // File Drop & Pick
-  els.dropZone.addEventListener('click', () => els.videoInput.click());
+  // File Drop & Pick (reset input value BEFORE opening picker, not after change, so Android Chrome keeps file access)
+  const openVideoPicker = () => {
+    els.videoInput.value = '';
+    els.videoInput.click();
+  };
+  els.dropZone.addEventListener('click', openVideoPicker);
   els.dropZone.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      els.videoInput.click();
+      openVideoPicker();
     }
   });
-  els.changeVideoBtn.addEventListener('click', () => els.videoInput.click());
+  els.changeVideoBtn.addEventListener('click', openVideoPicker);
   els.videoInput.addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (file) handleVideoSelected(file);
-    e.target.value = '';
   });
 
   ['dragenter', 'dragover'].forEach((evt) => {
