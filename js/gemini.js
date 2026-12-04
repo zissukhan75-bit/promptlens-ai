@@ -1,5 +1,5 @@
-import { buildReverseEngineeringInstruction } from './presets.js';
-import { extractVideoKeyframes } from './metadata.js';
+import { buildReverseEngineeringInstruction } from './presets.js?v=5';
+import { extractVideoKeyframes } from './metadata.js?v=5';
 
 const API_BASE = 'https://generativelanguage.googleapis.com';
 const INLINE_MAX_BYTES = 14.5 * 1024 * 1024; // ~14.5 MB raw => <20 MB base64 inline limit

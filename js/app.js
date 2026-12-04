@@ -1,16 +1,16 @@
-import { PLATFORM_PRESETS, PRESET_ORDER } from './presets.js';
+import { PLATFORM_PRESETS, PRESET_ORDER } from './presets.js?v=5';
 import {
   formatBytes,
   formatDuration,
   inspectVideoFile,
   scanEmbeddedMetadata,
-} from './metadata.js';
+} from './metadata.js?v=5';
 import {
   DEFAULT_MODELS,
   analyzeVideoFile,
   analyzeYouTubeUrl,
   fetchAvailableModels,
-} from './gemini.js';
+} from './gemini.js?v=5';
 import {
   clearAllHistory,
   deleteHistoryItem,
@@ -18,7 +18,7 @@ import {
   loadSettings,
   saveHistoryItem,
   saveSettings,
-} from './storage.js';
+} from './storage.js?v=5';
 
 // ==================== App State ====================
 const state = {
@@ -606,7 +606,15 @@ function syncSettingsUI() {
 async function initPwaAndShareTarget() {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     try {
-      await navigator.serviceWorker.register('./sw.js');
+      const reg = await navigator.serviceWorker.register('./sw.js');
+      reg.update().catch(() => {});
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!reloading) {
+          reloading = true;
+          location.reload();
+        }
+      });
     } catch (err) {
       console.warn('Service worker registration skipped:', err);
     }

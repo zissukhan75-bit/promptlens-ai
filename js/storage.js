@@ -17,8 +17,16 @@ export function loadSettings() {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-    if (DEPRECATED_MODELS.has(merged.model)) {
+    if (
+      DEPRECATED_MODELS.has(merged.model) ||
+      /^gemini-(1\.5|2\.0|2\.5)-flash/i.test(merged.model || '')
+    ) {
       merged.model = DEFAULT_SETTINGS.model;
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+      } catch {
+        // ignore storage errors
+      }
     }
     return merged;
   } catch {

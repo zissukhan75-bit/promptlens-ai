@@ -1,15 +1,15 @@
-const CACHE_NAME = 'promptlens-v4';
+const CACHE_NAME = 'promptlens-v5';
 const SHARE_CACHE = 'promptlens-shared-video-v1';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css',
+  './styles.css?v=5',
   './manifest.webmanifest',
-  './js/app.js',
-  './js/gemini.js',
-  './js/metadata.js',
-  './js/presets.js',
-  './js/storage.js',
+  './js/app.js?v=5',
+  './js/gemini.js?v=5',
+  './js/metadata.js?v=5',
+  './js/presets.js?v=5',
+  './js/storage.js?v=5',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -93,9 +93,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for app files, fallback to cache for offline support
+  // Network-first (bypass stale HTTP cache) for app files, fallback to cache for offline support
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200 && event.request.method === 'GET') {
           const clone = res.clone();
