@@ -1,29 +1,32 @@
-import { PLATFORM_PRESETS, PRESET_ORDER } from './presets.js?v=5';
+import { PLATFORM_PRESETS, PRESET_ORDER } from './presets.js?v=6';
 import {
   formatBytes,
   formatDuration,
   inspectVideoFile,
   scanEmbeddedMetadata,
-} from './metadata.js?v=5';
+} from './metadata.js?v=6';
 import {
-  DEFAULT_MODELS,
+  FREEMODEL_BASE,
   analyzeVideoFile,
   analyzeYouTubeUrl,
   fetchAvailableModels,
-} from './gemini.js?v=5';
+  getDefaultModelsForProvider,
+} from './gemini.js?v=6';
 import {
   clearAllHistory,
   deleteHistoryItem,
+  detectProviderFromKey,
   loadHistory,
   loadSettings,
   saveHistoryItem,
   saveSettings,
-} from './storage.js?v=5';
+} from './storage.js?v=6';
 
 // ==================== App State ====================
+const initialSettings = loadSettings();
 const state = {
-  settings: loadSettings(),
-  models: [...DEFAULT_MODELS],
+  settings: initialSettings,
+  models: getDefaultModelsForProvider(initialSettings.provider),
   sourceMode: 'file', // 'file' | 'youtube'
   selectedFile: null,
   selectedFileUrl: null,
@@ -108,6 +111,9 @@ const els = {
   historyList: $('historyList'),
   historyCountBadge: $('historyCountBadge'),
 
+  providerSelect: $('providerSelect'),
+  customBaseUrlWrap: $('customBaseUrlWrap'),
+  customBaseUrlInput: $('customBaseUrlInput'),
   apiKeyInput: $('apiKeyInput'),
   toggleKeyVisBtn: $('toggleKeyVisBtn'),
   saveKeyBtn: $('saveKeyBtn'),
@@ -346,7 +352,15 @@ async function runExtraction() {
   els.extractBtnLabel.textContent = 'Analyzing Video...';
   els.errorCard.classList.add('hidden');
   els.progressCard.classList.remove('hidden');
-  setProgress('Initializing Gemini Vision engine...', 10);
+  const activeProv = state.settings.provider || 'gemini';
+  setProgress(
+    activeProv === 'freemodel'
+      ? 'Initializing FreeModel Vision engine...'
+      : activeProv === 'custom'
+      ? 'Initializing Custom Vision API...'
+      : 'Initializing Gemini Vision engine...',
+    10
+  );
 
   try {
     let result;
@@ -354,6 +368,8 @@ async function runExtraction() {
       result = await analyzeVideoFile({
         file: state.selectedFile,
         apiKey: state.settings.apiKey,
+        provider: state.settings.provider,
+        customBaseUrl: state.settings.customBaseUrl,
         model: state.settings.model,
         preset: state.selectedPreset,
         uploadMode: state.settings.uploadMode,
@@ -365,6 +381,7 @@ async function runExtraction() {
       result = await analyzeYouTubeUrl({
         url: els.youtubeUrlInput.value.trim(),
         apiKey: state.settings.apiKey,
+        provider: state.settings.provider,
         model: state.settings.model,
         preset: state.selectedPreset,
         outputLanguage: state.settings.outputLanguage,
@@ -576,7 +593,11 @@ function renderHistory() {
 
 // ==================== Settings UI ====================
 function populateModelSelect() {
-  const current = state.settings.model || 'gemini-3.5-flash-lite';
+  const defaultFallback =
+    state.settings.provider === 'freemodel' || state.settings.provider === 'custom'
+      ? 'claude-haiku-5.5'
+      : 'gemini-3.5-flash-lite';
+  const current = state.settings.model || defaultFallback;
   const exists = state.models.some((m) => m.id === current);
   const options = exists
     ? state.models
@@ -591,14 +612,24 @@ function populateModelSelect() {
 function syncSettingsUI() {
   const s = state.settings;
   const hasKey = Boolean(s.apiKey && s.apiKey.trim());
+  const provider = s.provider || 'gemini';
 
+  els.providerSelect.value = provider;
+  els.customBaseUrlWrap.classList.toggle('hidden', provider !== 'custom');
+  els.customBaseUrlInput.value = s.customBaseUrl || FREEMODEL_BASE;
   els.apiKeyInput.value = s.apiKey || '';
   els.uploadModeSelect.value = s.uploadMode || 'auto';
   els.outputLangSelect.value = s.outputLanguage || 'english';
   populateModelSelect();
 
   els.apiStatusDot.classList.toggle('ready', hasKey);
-  els.apiStatusText.textContent = hasKey ? 'Gemini Ready' : 'Setup Key';
+  const readyLabel =
+    provider === 'freemodel'
+      ? 'FreeModel Ready'
+      : provider === 'custom'
+      ? 'API Ready'
+      : 'Gemini Ready';
+  els.apiStatusText.textContent = hasKey ? readyLabel : 'Setup Key';
   els.apiAlertBanner.classList.toggle('hidden', hasKey);
 }
 
@@ -801,6 +832,29 @@ function bindEvents() {
   });
 
   // Settings
+  const applyProviderChange = (nextProvider) => {
+    const defaults = getDefaultModelsForProvider(nextProvider);
+    state.models = defaults;
+    const nextModel = defaults[0].id;
+    state.settings = saveSettings({
+      provider: nextProvider,
+      model: nextModel,
+      customBaseUrl: els.customBaseUrlInput.value.trim() || FREEMODEL_BASE,
+    });
+    syncSettingsUI();
+  };
+
+  els.providerSelect.addEventListener('change', () => {
+    applyProviderChange(els.providerSelect.value);
+    showToast(`Provider switched to ${els.providerSelect.value}`);
+  });
+
+  els.customBaseUrlInput.addEventListener('change', () => {
+    state.settings = saveSettings({
+      customBaseUrl: els.customBaseUrlInput.value.trim() || FREEMODEL_BASE,
+    });
+  });
+
   els.toggleKeyVisBtn.addEventListener('click', () => {
     const hidden = els.apiKeyInput.type === 'password';
     els.apiKeyInput.type = hidden ? 'text' : 'password';
@@ -809,9 +863,31 @@ function bindEvents() {
 
   els.saveKeyBtn.addEventListener('click', () => {
     const key = els.apiKeyInput.value.trim();
-    state.settings = saveSettings({ apiKey: key });
+    const detected = detectProviderFromKey(key);
+    const provider =
+      els.providerSelect.value === 'custom'
+        ? 'custom'
+        : detected || els.providerSelect.value;
+
+    const defaults = getDefaultModelsForProvider(provider);
+    let model = state.settings.model;
+    if (provider !== state.settings.provider || !defaults.some((m) => m.id === model)) {
+      state.models = defaults;
+      model = defaults[0].id;
+    }
+
+    state.settings = saveSettings({
+      apiKey: key,
+      provider,
+      model,
+      customBaseUrl: els.customBaseUrlInput.value.trim() || FREEMODEL_BASE,
+    });
     syncSettingsUI();
-    showToast(key ? 'Gemini API Key saved!' : 'API Key cleared');
+    showToast(
+      key
+        ? `${provider === 'freemodel' ? 'FreeModel' : provider === 'custom' ? 'Custom' : 'Gemini'} API Key saved!`
+        : 'API Key cleared'
+    );
   });
 
   els.refreshModelsBtn.addEventListener('click', async () => {
@@ -820,15 +896,26 @@ function bindEvents() {
       showToast('Pehle API key paste karo!');
       return;
     }
-    state.settings = saveSettings({ apiKey: key });
+    const detected = detectProviderFromKey(key);
+    const provider =
+      els.providerSelect.value === 'custom'
+        ? 'custom'
+        : detected || els.providerSelect.value;
+    const customBaseUrl = els.customBaseUrlInput.value.trim() || FREEMODEL_BASE;
+
+    state.settings = saveSettings({ apiKey: key, provider, customBaseUrl });
     syncSettingsUI();
     els.refreshModelsBtn.disabled = true;
     els.refreshModelsBtn.textContent = 'Testing...';
     try {
-      const models = await fetchAvailableModels(key);
+      const models = await fetchAvailableModels(key, provider, customBaseUrl);
       state.models = models;
-      populateModelSelect();
-      showToast(`Key verified! ${models.length} Gemini models loaded.`);
+      const keepCurrent = models.some((m) => m.id === state.settings.model);
+      if (!keepCurrent && models[0]) {
+        state.settings = saveSettings({ model: models[0].id });
+      }
+      syncSettingsUI();
+      showToast(`Key verified! ${models.length} models loaded.`);
     } catch (err) {
       showToast(err.message || 'Key test failed');
     } finally {

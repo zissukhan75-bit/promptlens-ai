@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
 </head>
 <body>
   <div class="app-shell">
@@ -246,18 +246,39 @@
       <!-- ==================== SETTINGS TAB ==================== -->
       <section id="tab-settings" class="tab-view">
         <div class="card settings-card">
-          <h2 class="card-title">Google Gemini API Setup</h2>
-          <p class="field-hint" style="margin-bottom: 12px;">
-            Your API key stays 100% private inside your phone's local storage and talks directly to Google Gemini.
+          <h2 class="card-title">AI API Setup</h2>
+          <p class="field-hint" style="margin-bottom: 10px;">
+            Your API key stays 100% private inside your phone's local storage. Paste either a <strong>FreeModel (<code>fm_...</code>)</strong> key or a <strong>Google Gemini (<code>AIza...</code>)</strong> key — provider auto-detects!
           </p>
 
-          <label for="apiKeyInput" class="field-label">Gemini API Key</label>
+          <div class="setting-field">
+            <label for="providerSelect" class="field-label">AI Provider</label>
+            <select id="providerSelect" class="select-input">
+              <option value="freemodel">FreeModel (fm_... • 1M Tokens • Claude / GPT / Grok)</option>
+              <option value="gemini">Google Gemini (AIza... • Native Video + Audio)</option>
+              <option value="custom">Custom OpenAI-Compatible API</option>
+            </select>
+          </div>
+
+          <div id="customBaseUrlWrap" class="setting-field hidden">
+            <label for="customBaseUrlInput" class="field-label">Custom Base URL</label>
+            <input
+              id="customBaseUrlInput"
+              type="url"
+              class="text-input"
+              placeholder="https://freemodel.in/v1"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+
+          <label for="apiKeyInput" class="field-label">API Key</label>
           <div class="input-row">
             <input
               id="apiKeyInput"
               type="password"
               class="text-input"
-              placeholder="AIzaSy..."
+              placeholder="fm_... or AIzaSy..."
               autocomplete="off"
               spellcheck="false"
             />
@@ -270,11 +291,10 @@
           </div>
 
           <div class="guide-box">
-            <strong>Free Gemini API Key kaise lein (30 sec):</strong>
+            <strong>Supported Free API Keys:</strong>
             <ol>
-              <li>Browser me <code>aistudio.google.com/apikey</code> kholo</li>
-              <li>Google account se sign in karke <strong>"Create API key"</strong> tap karo</li>
-              <li>Key copy karke upar paste karo & <strong>Save Key</strong> daba do!</li>
+              <li><strong>FreeModel (1M free tokens):</strong> <code>freemodel.in</code> se apni <code>fm_...</code> key paste karo → Claude / GPT Vision chalega!</li>
+              <li><strong>Google Gemini (Native Video + Audio):</strong> <code>aistudio.google.com/apikey</code> se <code>AIza...</code> key paste karo!</li>
             </ol>
           </div>
         </div>
@@ -283,7 +303,7 @@
           <h2 class="card-title">Analysis Preferences</h2>
 
           <div class="setting-field">
-            <label for="modelSelect" class="field-label">Gemini Video Model</label>
+            <label for="modelSelect" class="field-label">AI Video / Vision Model</label>
             <select id="modelSelect" class="select-input"></select>
           </div>
 
@@ -360,6 +380,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js?v=5"></script>
+  <script type="module" src="./js/app.js?v=6"></script>
 </body>
 </html>

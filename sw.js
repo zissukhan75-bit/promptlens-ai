@@ -1,15 +1,15 @@
-const CACHE_NAME = 'promptlens-v5';
+const CACHE_NAME = 'promptlens-v6';
 const SHARE_CACHE = 'promptlens-shared-video-v1';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=5',
+  './styles.css?v=6',
   './manifest.webmanifest',
-  './js/app.js?v=5',
-  './js/gemini.js?v=5',
-  './js/metadata.js?v=5',
-  './js/presets.js?v=5',
-  './js/storage.js?v=5',
+  './js/app.js?v=6',
+  './js/gemini.js?v=6',
+  './js/metadata.js?v=6',
+  './js/presets.js?v=6',
+  './js/storage.js?v=6',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',

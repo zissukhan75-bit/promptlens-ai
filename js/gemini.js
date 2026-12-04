@@ -1,7 +1,8 @@
-import { buildReverseEngineeringInstruction } from './presets.js?v=5';
-import { extractVideoKeyframes } from './metadata.js?v=5';
+import { buildReverseEngineeringInstruction } from './presets.js?v=6';
+import { extractVideoKeyframes } from './metadata.js?v=6';
 
 const API_BASE = 'https://generativelanguage.googleapis.com';
+export const FREEMODEL_BASE = 'https://freemodel.in/v1';
 const INLINE_MAX_BYTES = 14.5 * 1024 * 1024; // ~14.5 MB raw => <20 MB base64 inline limit
 
 export const DEFAULT_MODELS = [
@@ -10,6 +11,22 @@ export const DEFAULT_MODELS = [
   { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview' },
   { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
 ];
+
+export const FREEMODEL_MODELS = [
+  { id: 'claude-haiku-5.5', label: 'Claude Haiku 5.5 (Recommended • Crisp Vision Prompts)' },
+  { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra (High Detail Vision)' },
+  { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
+  { id: 'grok-4.7', label: 'Grok 4.7' },
+  { id: 'glm-5.3-flash', label: 'GLM 5.3 Flash' },
+  { id: 'deepseek-v4.1-flash-1017', label: 'DeepSeek V4.1 Flash' },
+];
+
+export function getDefaultModelsForProvider(provider) {
+  if (provider === 'freemodel' || provider === 'custom') {
+    return [...FREEMODEL_MODELS];
+  }
+  return [...DEFAULT_MODELS];
+}
 
 function arrayBufferToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -285,12 +302,121 @@ async function generateContentWithAutoFallback(apiKey, preferredModel, payload, 
   return { bodyText, usedModel };
 }
 
+function parseOpenAIError(status, bodyText, providerLabel = 'FreeModel') {
+  try {
+    const parsed = JSON.parse(bodyText);
+    const msg = parsed?.error?.message || bodyText;
+    if (status === 401) {
+      return `Invalid ${providerLabel} API key (${msg}). Please check your key in Settings.`;
+    }
+    if (status === 429) {
+      return `${providerLabel} rate limit or token quota reached (${msg}).`;
+    }
+    return `${providerLabel} API Error (${status}): ${msg}`;
+  } catch {
+    return `${providerLabel} API Error (${status}): ${bodyText.slice(0, 220)}`;
+  }
+}
+
 /**
- * Analyze a local Video File with Google Gemini API
+ * Analyze a local Video File using FreeModel or any OpenAI-compatible Vision API (Claude / GPT / Grok)
+ */
+async function analyzeVideoWithOpenAICompat({
+  file,
+  apiKey,
+  baseUrl = FREEMODEL_BASE,
+  providerLabel = 'FreeModel',
+  model = 'claude-haiku-5.5',
+  preset = 'auto',
+  uploadMode = 'auto',
+  outputLanguage = 'english',
+  videoMeta = null,
+  onStatus = () => {},
+}) {
+  const frameCount = uploadMode === 'fast' ? 8 : 12;
+  onStatus(`Extracting ${frameCount} HD video frames for ${model}...`, 16);
+
+  const { frames } = await extractVideoKeyframes(file, frameCount, (pct) => {
+    onStatus(`Sampling HD frames... ${pct}%`, 16 + Math.round(pct * 0.42));
+  });
+
+  const instruction = buildReverseEngineeringInstruction(preset, { outputLanguage });
+  const contextHint = videoMeta
+    ? `\nTechnical video metadata: resolution=${videoMeta.width}x${videoMeta.height}, aspect_ratio=${videoMeta.aspectRatio}, duration=${Math.round(videoMeta.duration || 0)}s.`
+    : '';
+
+  const content = [
+    {
+      type: 'text',
+      text: `${instruction}${contextHint}\n\nBelow are ${frames.length} chronological HD keyframes extracted evenly from start to end of the video (${frames.map((f) => f.timestamp).join(', ')}). Analyze continuous motion, camera trajectory, subject consistency, lighting, color grading, and style across these frames, and output ONLY valid JSON:`,
+    },
+  ];
+
+  for (const f of frames) {
+    content.push({
+      type: 'image_url',
+      image_url: {
+        url: `data:${f.mimeType};base64,${f.base64}`,
+      },
+    });
+  }
+
+  const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  onStatus(`Reverse-engineering exact prompt with ${model}...`, 70);
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey.trim()}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.35,
+      max_tokens: 2400,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You are an elite AI Video Reverse-Engineering Director. Always respond with ONLY a single valid JSON object matching the requested schema, with no markdown code fences.',
+        },
+        { role: 'user', content },
+      ],
+    }),
+  });
+
+  const bodyText = await res.text();
+  if (!res.ok) {
+    throw new Error(parseOpenAIError(res.status, bodyText, providerLabel));
+  }
+
+  onStatus('Structuring exact prompt & breakdown...', 93);
+  const data = JSON.parse(bodyText);
+  const msgContent = data?.choices?.[0]?.message?.content;
+  const textOut = Array.isArray(msgContent)
+    ? msgContent.map((c) => c.text || '').join('')
+    : String(msgContent || '');
+
+  if (!textOut.trim()) {
+    throw new Error(`${providerLabel} returned an empty response. Try switching model in Settings.`);
+  }
+
+  const structured = parseStructuredResult(textOut, preset);
+  return {
+    ...structured,
+    analysisMethod: `${providerLabel} Vision (${frames.length} HD Frames • ${model})`,
+    modelUsed: model,
+  };
+}
+
+/**
+ * Analyze a local Video File with the active provider (Google Gemini or FreeModel / OpenAI-compatible)
  */
 export async function analyzeVideoFile({
   file,
   apiKey,
+  provider = 'gemini',
+  customBaseUrl = FREEMODEL_BASE,
   model = 'gemini-3.5-flash-lite',
   preset = 'auto',
   uploadMode = 'auto',
@@ -299,7 +425,36 @@ export async function analyzeVideoFile({
   onStatus = () => {},
 }) {
   if (!apiKey || !apiKey.trim()) {
-    throw new Error('Please add your free Google Gemini API key in Settings first.');
+    throw new Error('Please add your API key in Settings first.');
+  }
+
+  const trimmedKey = apiKey.trim();
+  const effectiveProvider =
+    provider === 'custom'
+      ? 'custom'
+      : trimmedKey.startsWith('fm_')
+      ? 'freemodel'
+      : provider;
+
+  if (effectiveProvider === 'freemodel' || effectiveProvider === 'custom') {
+    const baseUrl =
+      effectiveProvider === 'custom' && customBaseUrl?.trim()
+        ? customBaseUrl.trim()
+        : FREEMODEL_BASE;
+    const activeModel =
+      !model || /^gemini-/i.test(model) ? 'claude-haiku-5.5' : model;
+    return analyzeVideoWithOpenAICompat({
+      file,
+      apiKey: trimmedKey,
+      baseUrl,
+      providerLabel: effectiveProvider === 'freemodel' ? 'FreeModel' : 'Custom API',
+      model: activeModel,
+      preset,
+      uploadMode,
+      outputLanguage,
+      videoMeta,
+      onStatus,
+    });
   }
 
   const instruction = buildReverseEngineeringInstruction(preset, { outputLanguage });
@@ -411,13 +566,19 @@ export async function analyzeVideoFile({
 export async function analyzeYouTubeUrl({
   url,
   apiKey,
+  provider = 'gemini',
   model = 'gemini-3.5-flash-lite',
   preset = 'auto',
   outputLanguage = 'english',
   onStatus = () => {},
 }) {
   if (!apiKey || !apiKey.trim()) {
-    throw new Error('Please add your free Google Gemini API key in Settings first.');
+    throw new Error('Please add your API key in Settings first.');
+  }
+  if (provider !== 'gemini' || apiKey.trim().startsWith('fm_')) {
+    throw new Error(
+      'Direct YouTube link analysis requires a Google Gemini API key (AIza...). With FreeModel (fm_...), please download the video and use Upload Video!'
+    );
   }
 
   const cleanUrl = (url || '').trim();
@@ -466,14 +627,49 @@ export async function analyzeYouTubeUrl({
 }
 
 /**
- * Fetch live list of available Gemini models supporting generateContent for the user's API key
+ * Fetch live list of available models for either FreeModel/OpenAI-compatible or Google Gemini
  */
-export async function fetchAvailableModels(apiKey) {
+export async function fetchAvailableModels(apiKey, provider = 'gemini', customBaseUrl = FREEMODEL_BASE) {
   if (!apiKey || !apiKey.trim()) {
-    throw new Error('Enter your Gemini API key first.');
+    throw new Error('Enter your API key first.');
   }
+  const key = apiKey.trim();
+  const effectiveProvider =
+    provider === 'custom' ? 'custom' : key.startsWith('fm_') ? 'freemodel' : provider;
+
+  if (effectiveProvider === 'freemodel' || effectiveProvider === 'custom') {
+    const baseUrl =
+      effectiveProvider === 'custom' && customBaseUrl?.trim()
+        ? customBaseUrl.trim()
+        : FREEMODEL_BASE;
+    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    const body = await res.text();
+    if (!res.ok) {
+      throw new Error(
+        parseOpenAIError(res.status, body, effectiveProvider === 'freemodel' ? 'FreeModel' : 'Custom API')
+      );
+    }
+    const data = JSON.parse(body);
+    const list = (data.data || [])
+      .filter((m) => m?.id)
+      .map((m) => ({
+        id: m.id,
+        label: m.id,
+      }))
+      .sort((a, b) => {
+        const score = (id) =>
+          (/claude/i.test(id) ? 100 : 0) +
+          (/gpt/i.test(id) ? 80 : 0) +
+          (/grok|gemini/i.test(id) ? 60 : 0);
+        return score(b.id) - score(a.id);
+      });
+    return list.length ? list : FREEMODEL_MODELS;
+  }
+
   const res = await fetch(
-    `${API_BASE}/v1beta/models?key=${encodeURIComponent(apiKey.trim())}`
+    `${API_BASE}/v1beta/models?key=${encodeURIComponent(key)}`
   );
   const body = await res.text();
   if (!res.ok) {

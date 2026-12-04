@@ -3,7 +3,9 @@ const HISTORY_KEY = 'promptlens_history_v1';
 const MAX_HISTORY = 40;
 
 export const DEFAULT_SETTINGS = {
+  provider: 'gemini', // 'gemini' | 'freemodel' | 'custom'
   apiKey: '',
+  customBaseUrl: 'https://freemodel.in/v1',
   model: 'gemini-3.5-flash-lite',
   defaultPreset: 'auto',
   uploadMode: 'auto', // 'auto' (native full video) | 'fast' (keyframe data-saver)
@@ -12,14 +14,26 @@ export const DEFAULT_SETTINGS = {
 
 const DEPRECATED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']);
 
+export function detectProviderFromKey(key) {
+  const k = (key || '').trim();
+  if (k.startsWith('fm_')) return 'freemodel';
+  if (k.startsWith('AIza')) return 'gemini';
+  return null;
+}
+
 export function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const detected = detectProviderFromKey(merged.apiKey);
+    if (detected && merged.provider !== 'custom') {
+      merged.provider = detected;
+    }
     if (
-      DEPRECATED_MODELS.has(merged.model) ||
-      /^gemini-(1\.5|2\.0|2\.5)-flash/i.test(merged.model || '')
+      merged.provider === 'gemini' &&
+      (DEPRECATED_MODELS.has(merged.model) ||
+        /^gemini-(1\.5|2\.0|2\.5)-flash/i.test(merged.model || ''))
     ) {
       merged.model = DEFAULT_SETTINGS.model;
       try {
