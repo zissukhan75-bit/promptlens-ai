@@ -29,15 +29,16 @@ const state = {
   selectedFileUrl: null,
   videoInfo: null,
   embeddedMeta: null,
-  selectedPreset: 'veo3',
-  resultPlatform: 'veo3',
+  selectedPreset: 'auto',
+  resultPlatform: 'auto',
+  presetExpanded: false,
   currentResult: null,
   isExtracting: false,
   deferredInstallPrompt: null,
   confirmCallback: null,
 };
 
-state.selectedPreset = state.settings.defaultPreset || 'veo3';
+state.selectedPreset = state.settings.defaultPreset || 'auto';
 state.resultPlatform = state.selectedPreset;
 
 // ==================== DOM References ====================
@@ -70,6 +71,8 @@ const els = {
   embeddedPromptText: $('embeddedPromptText'),
   copyEmbeddedBtn: $('copyEmbeddedBtn'),
 
+  presetToggleBtn: $('presetToggleBtn'),
+  presetBody: $('presetBody'),
   presetPills: $('presetPills'),
   presetBadgeLabel: $('presetBadgeLabel'),
   presetDescription: $('presetDescription'),
@@ -220,8 +223,8 @@ function renderPresetPills() {
     `;
   }).join('');
 
-  const cur = PLATFORM_PRESETS[state.selectedPreset] || PLATFORM_PRESETS.veo3;
-  els.presetBadgeLabel.textContent = cur.badge;
+  const cur = PLATFORM_PRESETS[state.selectedPreset] || PLATFORM_PRESETS.auto;
+  els.presetBadgeLabel.textContent = cur.shortName;
   els.presetDescription.textContent = cur.description;
 
   els.presetPills.querySelectorAll('.preset-pill').forEach((btn) => {
@@ -528,7 +531,7 @@ function renderHistory() {
 
     card.querySelector('.h-open').addEventListener('click', () => {
       state.currentResult = entry.result;
-      state.resultPlatform = entry.preset || 'veo3';
+      state.resultPlatform = entry.preset || 'auto';
       renderResult(entry.result);
       switchTab('extract');
       setTimeout(() => {
@@ -692,6 +695,13 @@ function bindEvents() {
   // Copy Embedded
   els.copyEmbeddedBtn.addEventListener('click', () => {
     copyText(els.embeddedPromptText.textContent, 'Embedded prompt');
+  });
+
+  // Optional Preset Accordion Toggle
+  els.presetToggleBtn.addEventListener('click', () => {
+    state.presetExpanded = !state.presetExpanded;
+    els.presetToggleBtn.setAttribute('aria-expanded', String(state.presetExpanded));
+    els.presetBody.classList.toggle('hidden', !state.presetExpanded);
   });
 
   // Extract

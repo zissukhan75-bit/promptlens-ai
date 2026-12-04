@@ -1,4 +1,14 @@
 export const PLATFORM_PRESETS = {
+  auto: {
+    id: 'auto',
+    name: 'Exact Prompt (Auto)',
+    shortName: 'Exact (Auto)',
+    badge: 'Optional • Off',
+    color: '#38bdf8',
+    description: 'No platform lock — extracts the pure, exact reverse-engineered prompt directly from the video.',
+    promptStyleGuide:
+      'Write the purest, most faithful exact reverse-engineered video prompt with zero platform bias. Precisely capture visual medium/style, subject appearance, continuous motion choreography, camera movement & lens, lighting, color palette, environment, pacing, and audio/SFX if present.',
+  },
   veo3: {
     id: 'veo3',
     name: 'Veo 3',
@@ -51,10 +61,10 @@ export const PLATFORM_PRESETS = {
   },
 };
 
-export const PRESET_ORDER = ['veo3', 'sora', 'kling', 'runway', 'general'];
+export const PRESET_ORDER = ['auto', 'veo3', 'sora', 'kling', 'runway', 'general'];
 
 export function buildReverseEngineeringInstruction(primaryPresetId, options = {}) {
-  const primary = PLATFORM_PRESETS[primaryPresetId] || PLATFORM_PRESETS.veo3;
+  const primary = PLATFORM_PRESETS[primaryPresetId] || PLATFORM_PRESETS.auto;
   const languageNote =
     options.outputLanguage === 'hinglish_notes'
       ? 'Keep ALL generated video prompts (master_prompt, platform_prompts, negative_prompt) in crisp English (because AI video generators perform best with English prompts), and write recreation_tips and breakdown explanations in clear Hinglish (Hindi + English mix).'

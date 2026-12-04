@@ -187,6 +187,7 @@ function parseStructuredResult(rawText, primaryPreset) {
     pacing: parsed.pacing || 'Balanced',
     master_prompt: master,
     platform_prompts: {
+      auto: master || pp.general || '',
       veo3: pp.veo3 || master,
       sora: pp.sora || master,
       kling: pp.kling || master,
@@ -216,7 +217,7 @@ export async function analyzeVideoFile({
   file,
   apiKey,
   model = 'gemini-2.5-flash',
-  preset = 'veo3',
+  preset = 'auto',
   uploadMode = 'auto',
   outputLanguage = 'english',
   videoMeta = null,
@@ -343,7 +344,7 @@ export async function analyzeYouTubeUrl({
   url,
   apiKey,
   model = 'gemini-2.5-flash',
-  preset = 'veo3',
+  preset = 'auto',
   outputLanguage = 'english',
   onStatus = () => {},
 }) {

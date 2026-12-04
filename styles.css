@@ -461,7 +461,57 @@ html, body {
   color: #ecfdf5;
 }
 
-/* Presets */
+/* Presets (Optional Collapsible) */
+.preset-card {
+  padding: 12px 14px;
+}
+
+.preset-accordion-btn {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.preset-accordion-left,
+.preset-accordion-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.optional-tag {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-muted);
+}
+
+.chevron {
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  transition: transform 0.2s ease;
+}
+
+.preset-accordion-btn[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+.preset-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
 .preset-pills {
   display: flex;
   flex-wrap: wrap;

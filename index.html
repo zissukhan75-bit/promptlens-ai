@@ -120,14 +120,22 @@
           <pre id="embeddedPromptText" class="prompt-pre"></pre>
         </div>
 
-        <!-- Target Platform Preset Selector -->
+        <!-- Optional Target Platform Preset Selector (Collapsed by default) -->
         <div class="card preset-card">
-          <div class="section-head">
-            <span class="section-label">Target AI Platform Preset</span>
-            <span id="presetBadgeLabel" class="tiny-badge">Audio + Cinema</span>
+          <button id="presetToggleBtn" class="preset-accordion-btn" type="button" aria-expanded="false">
+            <div class="preset-accordion-left">
+              <span class="section-label">Platform Preset</span>
+              <span class="optional-tag">Optional</span>
+            </div>
+            <div class="preset-accordion-right">
+              <span id="presetBadgeLabel" class="tiny-badge">Exact (Auto)</span>
+              <span id="presetChevron" class="chevron">▾</span>
+            </div>
+          </button>
+          <div id="presetBody" class="preset-body hidden">
+            <div id="presetPills" class="preset-pills"></div>
+            <p id="presetDescription" class="preset-desc"></p>
           </div>
-          <div id="presetPills" class="preset-pills"></div>
-          <p id="presetDescription" class="preset-desc"></p>
         </div>
 
         <!-- Extract Action Button -->

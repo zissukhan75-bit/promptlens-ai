@@ -5,7 +5,7 @@ const MAX_HISTORY = 40;
 export const DEFAULT_SETTINGS = {
   apiKey: '',
   model: 'gemini-2.5-flash',
-  defaultPreset: 'veo3',
+  defaultPreset: 'auto',
   uploadMode: 'auto', // 'auto' (native full video) | 'fast' (keyframe data-saver)
   outputLanguage: 'english', // 'english' | 'hinglish_notes'
 };
