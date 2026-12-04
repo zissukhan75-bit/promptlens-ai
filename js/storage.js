@@ -4,17 +4,23 @@ const MAX_HISTORY = 40;
 
 export const DEFAULT_SETTINGS = {
   apiKey: '',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.5-flash-lite',
   defaultPreset: 'auto',
   uploadMode: 'auto', // 'auto' (native full video) | 'fast' (keyframe data-saver)
   outputLanguage: 'english', // 'english' | 'hinglish_notes'
 };
 
+const DEPRECATED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']);
+
 export function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (DEPRECATED_MODELS.has(merged.model)) {
+      merged.model = DEFAULT_SETTINGS.model;
+    }
+    return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

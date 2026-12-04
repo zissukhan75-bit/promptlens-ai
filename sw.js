@@ -1,4 +1,4 @@
-const CACHE_NAME = 'promptlens-v3';
+const CACHE_NAME = 'promptlens-v4';
 const SHARE_CACHE = 'promptlens-shared-video-v1';
 const APP_SHELL = [
   './',

@@ -5,9 +5,10 @@ const API_BASE = 'https://generativelanguage.googleapis.com';
 const INLINE_MAX_BYTES = 14.5 * 1024 * 1024; // ~14.5 MB raw => <20 MB base64 inline limit
 
 export const DEFAULT_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast + Best Free Tier)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Maximum Detail)' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Lightweight)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Recommended • Fast + Free Tier)' },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (High Detail)' },
+  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
 ];
 
 function arrayBufferToBase64(buffer) {
@@ -233,13 +234,64 @@ function parseStructuredResult(rawText, primaryPreset) {
   };
 }
 
+async function generateContentWithAutoFallback(apiKey, preferredModel, payload, onStatus) {
+  const key = apiKey.trim();
+  const callModel = async (m) => {
+    const res = await fetch(
+      `${API_BASE}/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(key)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    const bodyText = await res.text();
+    return { res, bodyText };
+  };
+
+  let usedModel = preferredModel || 'gemini-3.5-flash-lite';
+  let { res, bodyText } = await callModel(usedModel);
+
+  // If the model is deprecated/unavailable (404), auto-pick the recommended/latest working model and retry once
+  if (res.status === 404 || /no longer available/i.test(bodyText)) {
+    let fallbackModel = null;
+    const suggested = bodyText.match(/use\s+models\/([a-z0-9._-]+)/i);
+    if (suggested && suggested[1] && suggested[1] !== usedModel) {
+      fallbackModel = suggested[1];
+    } else {
+      try {
+        const liveModels = await fetchAvailableModels(key);
+        const preferred =
+          liveModels.find((m) => /gemini-3\.5-flash-lite/i.test(m.id)) ||
+          liveModels.find((m) => /flash-lite|flash/i.test(m.id) && m.id !== usedModel) ||
+          liveModels.find((m) => m.id !== usedModel);
+        if (preferred) fallbackModel = preferred.id;
+      } catch {
+        fallbackModel = usedModel !== 'gemini-3.5-flash-lite' ? 'gemini-3.5-flash-lite' : null;
+      }
+    }
+
+    if (fallbackModel) {
+      onStatus(`Switching to active model ${fallbackModel}...`, 78);
+      usedModel = fallbackModel;
+      ({ res, bodyText } = await callModel(usedModel));
+    }
+  }
+
+  if (!res.ok) {
+    throw new Error(parseGeminiError(res.status, bodyText));
+  }
+
+  return { bodyText, usedModel };
+}
+
 /**
  * Analyze a local Video File with Google Gemini API
  */
 export async function analyzeVideoFile({
   file,
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash-lite',
   preset = 'auto',
   uploadMode = 'auto',
   outputLanguage = 'english',
@@ -318,27 +370,20 @@ export async function analyzeVideoFile({
 
     onStatus(`Reverse-engineering exact prompt with ${model}...`, 74);
 
-    const res = await fetch(
-      `${API_BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+    const { bodyText, usedModel } = await generateContentWithAutoFallback(
+      apiKey,
+      model,
       {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.35,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.35,
+          responseMimeType: 'application/json',
+        },
+      },
+      onStatus
     );
 
-    const bodyText = await res.text();
-    if (!res.ok) {
-      throw new Error(parseGeminiError(res.status, bodyText));
-    }
-
-    onStatus('Formatting prompts for Veo 3, Sora, Kling & Runway...', 94);
+    onStatus('Formatting exact prompt & platform variations...', 94);
     const data = JSON.parse(bodyText);
     const candidate = data?.candidates?.[0];
     const textOut = candidate?.content?.parts?.map((p) => p.text || '').join('') || '';
@@ -351,7 +396,7 @@ export async function analyzeVideoFile({
     return {
       ...structured,
       analysisMethod,
-      modelUsed: model,
+      modelUsed: usedModel,
     };
   } finally {
     if (uploadedFileName) {
@@ -366,7 +411,7 @@ export async function analyzeVideoFile({
 export async function analyzeYouTubeUrl({
   url,
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash-lite',
   preset = 'auto',
   outputLanguage = 'english',
   onStatus = () => {},
@@ -383,35 +428,28 @@ export async function analyzeYouTubeUrl({
   const instruction = buildReverseEngineeringInstruction(preset, { outputLanguage });
   onStatus(`Sending YouTube video to ${model}...`, 45);
 
-  const res = await fetch(
-    `${API_BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+  const { bodyText, usedModel } = await generateContentWithAutoFallback(
+    apiKey,
+    model,
     {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { file_data: { file_uri: cleanUrl } },
-              { text: instruction },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.35,
-          responseMimeType: 'application/json',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { file_data: { file_uri: cleanUrl } },
+            { text: instruction },
+          ],
         },
-      }),
-    }
+      ],
+      generationConfig: {
+        temperature: 0.35,
+        responseMimeType: 'application/json',
+      },
+    },
+    onStatus
   );
 
-  const bodyText = await res.text();
-  if (!res.ok) {
-    throw new Error(parseGeminiError(res.status, bodyText));
-  }
-
-  onStatus('Structuring platform prompts...', 92);
+  onStatus('Structuring exact prompt...', 92);
   const data = JSON.parse(bodyText);
   const textOut =
     data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
@@ -423,7 +461,7 @@ export async function analyzeYouTubeUrl({
   return {
     ...structured,
     analysisMethod: 'Direct YouTube Native Analysis',
-    modelUsed: model,
+    modelUsed: usedModel,
   };
 }
 
@@ -446,8 +484,8 @@ export async function fetchAvailableModels(apiKey) {
     .filter(
       (m) =>
         m.supportedGenerationMethods?.includes('generateContent') &&
-        /gemini-(2|3)/i.test(m.name) &&
-        !/embedding|aqa|tts|image-generation|live/i.test(m.name)
+        /gemini-/i.test(m.name) &&
+        !/embedding|aqa|tts|image-generation|live|robotics|computer-use|veo|imagen/i.test(m.name)
     )
     .map((m) => {
       const id = m.name.replace(/^models\//, '');
@@ -455,6 +493,15 @@ export async function fetchAvailableModels(apiKey) {
         id,
         label: m.displayName ? `${m.displayName} (${id})` : id,
       };
+    })
+    .sort((a, b) => {
+      const score = (id) =>
+        (/3\.5-flash-lite/i.test(id) ? 100 : 0) +
+        (/3\.5-flash/i.test(id) ? 90 : 0) +
+        (/3\.\d|gemini-3/i.test(id) ? 60 : 0) +
+        (/flash/i.test(id) ? 20 : 0) -
+        (/preview|exp/i.test(id) ? 5 : 0);
+      return score(b.id) - score(a.id);
     });
 
   return models.length ? models : DEFAULT_MODELS;

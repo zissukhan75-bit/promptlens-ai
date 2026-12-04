@@ -373,6 +373,10 @@ async function runExtraction() {
     }
 
     setProgress('Done!', 100);
+    if (result.modelUsed && result.modelUsed !== state.settings.model) {
+      state.settings = saveSettings({ model: result.modelUsed });
+      syncSettingsUI();
+    }
     state.currentResult = result;
     state.resultPlatform = state.selectedPreset;
 
@@ -572,7 +576,7 @@ function renderHistory() {
 
 // ==================== Settings UI ====================
 function populateModelSelect() {
-  const current = state.settings.model || 'gemini-2.5-flash';
+  const current = state.settings.model || 'gemini-3.5-flash-lite';
   const exists = state.models.some((m) => m.id === current);
   const options = exists
     ? state.models
